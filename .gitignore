@@ -1,0 +1,7 @@
+node_modules/
+.clasprc.json
+.claude/
+Code.gs
+.clasp.json
+appsscript.json
+*.txt
