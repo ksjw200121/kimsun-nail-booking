@@ -489,26 +489,40 @@ if (!LIVE) {
 /* ---------- 讀取已被佔用的時段 ----------
    回傳的只有「設計師、日期、幾點到幾點」，沒有任何姓名電話。
    狀態是「已取消」或「未到場」的不算，所以取消後時段會自動放回來。 */
-async function loadBusy(){
-  if (!LIVE) { busyRows = demoRows; busyLoaded = true; return; }
-  const from = ymd(new Date());
-  const to = ymd(new Date(Date.now() + CONFIG.DAYS_AHEAD*86400000));
+async function fetchBusyOnce(from, to, timeoutMs){
   const ctrl = new AbortController();
-  const timer = setTimeout(()=>ctrl.abort(), 15000);
+  const timer = setTimeout(()=>ctrl.abort(), timeoutMs);
   try {
     const r = await fetch(`${CONFIG.GAS_URL}?action=busy&from=${from}&to=${to}`,
                           {redirect:"follow", signal:ctrl.signal});
     const j = await r.json();
     if (!j.ok) throw new Error(j.error || "試算表回傳錯誤");
-    busyRows = j.busy;
+    return j.busy;
+  } finally { clearTimeout(timer); }
+}
+/* 行動網路訊號不穩，加上 Apps Script 剛被叫醒時反應比較慢（冷啟動），
+   兩個疊加很容易讓第一次請求超時。失敗先重試一次，比直接判定連線失敗更貼近實際狀況。 */
+async function loadBusy(){
+  if (!LIVE) { busyRows = demoRows; busyLoaded = true; return; }
+  const from = ymd(new Date());
+  const to = ymd(new Date(Date.now() + CONFIG.DAYS_AHEAD*86400000));
+  try {
+    busyRows = await fetchBusyOnce(from, to, 20000);
     busyLoaded = true;
     setConn(true);
-  } catch(e){
-    console.warn("讀取時段失敗", e);
-    busyRows = [];
-    busyLoaded = true;
-    setConn(false, e.name === "AbortError" ? "連線逾時" : e.message);
-  } finally { clearTimeout(timer); }
+  } catch(e1){
+    console.warn("讀取時段失敗，重試一次", e1);
+    try {
+      busyRows = await fetchBusyOnce(from, to, 20000);
+      busyLoaded = true;
+      setConn(true);
+    } catch(e2){
+      console.warn("重試仍失敗", e2);
+      busyRows = [];
+      busyLoaded = true;
+      setConn(false, e2.name === "AbortError" ? "連線逾時" : e2.message);
+    }
+  }
 }
 function setConn(ok, msg){
   const tag = $("modeTag");
